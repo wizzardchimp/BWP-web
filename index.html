@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Paper form to CSV</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#17202a; --mute:#5d6b7a; --line:#d9dee5; --accent:#1d4ed8; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#12161c; --card:#1b212a; --ink:#e8edf3; --mute:#9aa7b5; --line:#2e3744; --accent:#6d9bff; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, sans-serif; }
+  main { max-width:900px; margin:0 auto; padding:24px 16px 60px; }
+  h1 { font-size:22px; } h2 { font-size:17px; margin-top:0; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:16px; }
+  .hint { color:var(--mute); font-size:13px; }
+  fieldset { border:0; border-top:1px solid var(--line); margin:0; padding:10px 0; }
+  legend { font-weight:600; float:left; width:100%; margin-bottom:4px; }
+  fieldset label { display:inline-block; margin:2px 14px 2px 0; clear:both; }
+  input[type=text], textarea { width:100%; box-sizing:border-box; padding:7px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); font:inherit; clear:both; }
+  button { font:inherit; padding:7px 14px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { text-align:left; padding:6px 8px 6px 0; border-bottom:1px solid var(--line); }
+  #msg { white-space:pre-line; color:#c2410c; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Paper form to CSV</h1>
+  <p class="hint">Type in or check paper feedback forms, then download a CSV. Everything stays in this browser: nothing is uploaded or submitted from this page.</p>
+  <section>
+    <h2>Type in a paper form</h2>
+    <p class="hint">Enter only what is on the sheet. Leave unanswered questions blank.</p>
+    <form id="entry" autocomplete="off"></form>
+    <div class="row"><button class="primary" form="entry">Save form</button></div>
+    <p id="msg" role="status"></p>
+  </section>
+  <section>
+    <h2>Or import a CSV</h2>
+    <p class="hint">One row per paper form. Answers must match the survey wording. <button id="blank">Download blank template</button></p>
+    <input type="file" id="csv" accept=".csv">
+  </section>
+  <section>
+    <h2>Saved forms (<span id="count">0</span>)</h2>
+    <div class="row">
+      <button class="primary" id="newer">Download new forms</button>
+      <button id="all">Download all</button>
+      <button id="clear">Delete all</button>
+    </div>
+    <table><thead><tr><th>Form no.</th><th>Event date</th><th>Downloaded</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+  </section>
+</main>
+<script>
+const FIELDS = [{"key": "ref", "label": "Form number (assigned automatically; not sent)", "type": "text", "required": false}, {"key": "date", "label": "1. Date of event (DD/MM/YYYY)", "type": "text", "required": true}, {"key": "age", "label": "2. Age range", "type": "radio", "required": false, "options": ["Under 18", "18 - 29", "30 - 39", "40 - 49", "50 - 59", "60 - 69", "70 - 79", "80 - 89", "90+"]}, {"key": "satisfied", "label": "3. Overall satisfaction", "type": "radio", "required": false, "options": ["Very satisfied", "Satisfied", "Neither satisfied nor dissatisfied", "Dissatisfied", "Very dissatisfied"]}, {"key": "confidence", "label": "4. Improved confidence in cyber security", "type": "radio", "required": true, "options": ["A lot", "A fair amount", "A little", "Not at all", "Already cyber confident"]}, {"key": "change", "label": "5. Likely to change online behaviours", "type": "radio", "required": true, "options": ["Likely", "Neither likely nor unlikely", "Unlikely", "Already cyber aware"]}, {"key": "b1", "label": "6.1 Use a strong and different password for your email", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "b2", "label": "6.2 Create strong passwords using 3 random words", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "b3", "label": "6.3 Save passwords in your browser/use a password manager", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "b4", "label": "6.4 Use 2-Step Verification (2SV)", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "b5", "label": "6.5 Back up your data", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "b6", "label": "6.6 Update your devices", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "learnt", "label": "7. Learnt anything today?", "type": "radio", "required": false, "options": ["Yes", "No", "Unsure", "Already cyber confident"]}, {"key": "learnt_comment", "label": "7. What they learnt (comment)", "type": "textarea", "required": false}, {"key": "report_fraud", "label": "8. Aware of Report Fraud?", "type": "radio", "required": false, "options": ["Yes - I am aware as a result of the engagement / event", "Yes - I was aware prior to the engagement / event", "No"]}, {"key": "comments", "label": "9. Comments or suggestions", "type": "textarea", "required": false}];
+const KEYS = FIELDS.map(f => f.key);
+const $ = id => document.getElementById(id);
+const STORE = 'paperForms';
+let records = JSON.parse(localStorage.getItem(STORE) || '[]');
+const persist = () => { localStorage.setItem(STORE, JSON.stringify(records)); draw(); };
+
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+}
+for (const f of FIELDS.filter(f => f.key !== 'ref')) {
+  const set = el('fieldset', {}, el('legend', {textContent: f.label + (f.required ? ' *' : '')}));
+  if (f.type === 'radio') {
+    for (const o of f.options) set.append(el('label', {}, el('input', {type:'radio', name:f.key, value:o}), ' ' + o));
+    set.append(el('button', {type:'button', textContent:'Clear', onclick:() => set.querySelectorAll('input').forEach(i => i.checked = false)}));
+  } else {
+    set.append(el(f.type === 'textarea' ? 'textarea' : 'input', {name:f.key, ...(f.type === 'text' ? {type:'text'} : {rows:2})}));
+  }
+  $('entry').append(set);
+}
+
+function validate(r) {
+  const errors = [];
+  for (const f of FIELDS) {
+    if (f.required && !r[f.key]) errors.push(f.label + ' is required');
+    else if (r[f.key] && f.type === 'radio' && !f.options.includes(r[f.key])) errors.push(f.label + ": '" + r[f.key] + "' is not one of the options");
+  }
+  if (r.date) {
+    const m = r.date.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    const d = m && new Date(+m[3], m[2] - 1, +m[1]);
+    if (!d || d.getDate() !== +m[1] || d.getMonth() !== m[2] - 1) errors.push('Date must be a real date as DD/MM/YYYY');
+    else if (d > new Date()) errors.push('Date of event is in the future');
+  }
+  return errors;
+}
+
+// All or nothing, so a corrected file can be imported again without duplicates.
+function add(rows) {
+  const fresh = [], problems = [];
+  const refs = new Set(records.map(r => r.ref));
+  let number = Math.max(0, ...records.map(r => +r.ref || 0));
+  rows.forEach((row, i) => {
+    const r = Object.fromEntries(KEYS.map(k => [k, String(row[k] || '').trim()]));
+    const errors = validate(r);
+    if (r.ref && refs.has(r.ref)) errors.push('form number ' + r.ref + ' already saved');
+    if (errors.length) return problems.push('Row ' + (i + 1) + ': ' + errors.join('; '));
+    if (!r.ref) { do number++; while (refs.has(String(number))); r.ref = String(number); }
+    refs.add(r.ref);
+    fresh.push({...r, downloaded:false});
+  });
+  if (problems.length) return {added:[], problems};
+  records.push(...fresh);
+  persist();
+  return {added:fresh, problems};
+}
+
+function parseCSV(text) {
+  const rows = [[]];
+  let cell = '', quoted = false;
+  text = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (text[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { rows.at(-1).push(cell); cell = ''; }
+    else if (c === '\n') { rows.at(-1).push(cell); cell = ''; rows.push([]); }
+    else cell += c;
+  }
+  rows.at(-1).push(cell);
+  const [head, ...body] = rows;
+  return {head, rows: body.filter(r => r.some(v => v.trim())).map(r => Object.fromEntries(head.map((h, i) => [h.trim(), r[i]])))};
+}
+
+const quote = v => /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+const toCSV = (list, keys = KEYS) => [keys.join(','), ...list.map(r => keys.map(k => quote(r[k] || '')).join(','))].join('\n') + '\n';
+
+function download(name, text) {
+  const a = el('a', {href:URL.createObjectURL(new Blob([text], {type:'text/csv'})), download:name});
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function draw() {
+  $('count').textContent = records.length;
+  $('rows').replaceChildren(...records.slice().reverse().map(r => el('tr', {},
+    el('td', {textContent:r.ref}), el('td', {textContent:r.date}), el('td', {textContent:r.downloaded ? 'Yes' : 'No'}),
+    el('td', {}, el('button', {textContent:'Delete', onclick:() => { if (confirm('Delete form ' + r.ref + '?')) { records = records.filter(x => x !== r); persist(); } }})))));
+}
+
+$('entry').onsubmit = e => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData($('entry')));
+  const res = add([data]);
+  $('msg').textContent = res.added.length ? 'Saved. Write ' + res.added[0].ref + ' on that sheet.' : res.problems.join('\n');
+  if (res.added.length) { $('entry').reset(); $('entry').elements.date.value = data.date; }
+};
+$('csv').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const {head, rows} = parseCSV(await file.text());
+  const missing = ['date', 'confidence', 'change'].filter(k => !head.map(h => h.trim()).includes(k));
+  const res = missing.length ? {added:[], problems:['CSV is missing columns: ' + missing.join(', ')]} : add(rows);
+  $('msg').textContent = ['Imported ' + res.added.length + ' form(s).', ...res.problems].join('\n');
+  $('msg').scrollIntoView({block:'center'});
+  e.target.value = '';
+};
+function exportForms(list) {
+  if (!list.length) return alert('No forms to download.');
+  download('paper-forms-' + new Date().toISOString().slice(0, 10) + '.csv', toCSV(list));
+  list.forEach(r => r.downloaded = true);
+  persist();
+}
+$('newer').onclick = () => exportForms(records.filter(r => !r.downloaded));
+$('all').onclick = () => exportForms(records);
+$('blank').onclick = () => download('template.csv', toCSV([], KEYS.filter(k => k !== 'ref')));
+$('clear').onclick = () => { if (confirm('Delete every saved form from this browser?')) { records = []; persist(); } };
+draw();
+</script>
+</body>
+</html>
