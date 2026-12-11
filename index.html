@@ -23,6 +23,14 @@
   table { width:100%; border-collapse:collapse; font-size:14px; }
   td, th { text-align:left; padding:6px 8px 6px 0; border-bottom:1px solid var(--line); }
   #msg { white-space:pre-line; color:#c2410c; }
+  dialog { width:min(760px, 94vw); max-height:90vh; box-sizing:border-box; padding:18px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); }
+  dialog::backdrop { background:rgba(0,0,0,.5); }
+  #pasteText { height:220px; font:13px/1.4 ui-monospace, monospace; }
+  details { border:1px solid var(--line); border-radius:8px; padding:8px 12px; margin-bottom:8px; }
+  summary { cursor:pointer; font-weight:600; }
+  .field { display:block; margin:8px 0; }
+  select { display:block; width:100%; padding:6px; font:inherit; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; }
+  .bad, .errors { color:#c2410c; white-space:pre-line; }
 </style>
 </head>
 <body>
@@ -35,6 +43,11 @@
     <form id="entry" autocomplete="off"></form>
     <div class="row"><button class="primary" form="entry">Save form</button></div>
     <p id="msg" role="status"></p>
+  </section>
+  <section>
+    <h2>Or paste CSV text</h2>
+    <p class="hint">Paste from a spreadsheet or text file, then check and edit each form before saving.</p>
+    <button class="primary" id="openPaste">Paste CSV</button>
   </section>
   <section>
     <h2>Or import a CSV</h2>
@@ -51,6 +64,21 @@
     <table><thead><tr><th>Form no.</th><th>Event date</th><th>Downloaded</th><th></th></tr></thead><tbody id="rows"></tbody></table>
   </section>
 </main>
+<dialog id="paste" aria-labelledby="pasteTitle">
+  <div id="step1">
+    <h2 id="pasteTitle">Paste CSV text</h2>
+    <p class="hint">The first line must be the column names. One line per paper form.</p>
+    <textarea id="pasteText" spellcheck="false"></textarea>
+    <p class="errors" id="pasteError" role="alert"></p>
+    <div class="row"><button class="primary" id="interpret">Review</button><button data-close>Cancel</button></div>
+  </div>
+  <div id="step2" hidden>
+    <h2>Check each form against the paper</h2>
+    <p class="hint" id="reviewNote"></p>
+    <div id="review"></div>
+    <div class="row"><button class="primary" id="confirmRows">Save</button><button id="back">Back to text (discards edits)</button><button data-close>Cancel</button></div>
+  </div>
+</dialog>
 <script>
 const FIELDS = [{"key": "ref", "label": "Form number (assigned automatically; not sent)", "type": "text", "required": false}, {"key": "date", "label": "1. Date of event (DD/MM/YYYY)", "type": "text", "required": true}, {"key": "age", "label": "2. Age range", "type": "radio", "required": false, "options": ["Under 18", "18 - 29", "30 - 39", "40 - 49", "50 - 59", "60 - 69", "70 - 79", "80 - 89", "90+"]}, {"key": "satisfied", "label": "3. Overall satisfaction", "type": "radio", "required": false, "options": ["Very satisfied", "Satisfied", "Neither satisfied nor dissatisfied", "Dissatisfied", "Very dissatisfied"]}, {"key": "confidence", "label": "4. Improved confidence in cyber security", "type": "radio", "required": true, "options": ["A lot", "A fair amount", "A little", "Not at all", "Already cyber confident"]}, {"key": "change", "label": "5. Likely to change online behaviours", "type": "radio", "required": true, "options": ["Likely", "Neither likely nor unlikely", "Unlikely", "Already cyber aware"]}, {"key": "b1", "label": "6.1 Use a strong and different password for your email", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "b2", "label": "6.2 Create strong passwords using 3 random words", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "b3", "label": "6.3 Save passwords in your browser/use a password manager", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "b4", "label": "6.4 Use 2-Step Verification (2SV)", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "b5", "label": "6.5 Back up your data", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "b6", "label": "6.6 Update your devices", "type": "radio", "required": false, "options": ["Likely", "Unlikely", "Already undertake this behaviour"]}, {"key": "learnt", "label": "7. Learnt anything today?", "type": "radio", "required": false, "options": ["Yes", "No", "Unsure", "Already cyber confident"]}, {"key": "learnt_comment", "label": "7. What they learnt (comment)", "type": "textarea", "required": false}, {"key": "report_fraud", "label": "8. Aware of Report Fraud?", "type": "radio", "required": false, "options": ["Yes - I am aware as a result of the engagement / event", "Yes - I was aware prior to the engagement / event", "No"]}, {"key": "comments", "label": "9. Comments or suggestions", "type": "textarea", "required": false}];
 const KEYS = FIELDS.map(f => f.key);
@@ -111,6 +139,7 @@ function add(rows) {
 }
 
 function parseCSV(text) {
+  const delimiter = text.split('\n')[0].includes('\t') ? '\t' : ',';  // spreadsheets paste as tabs
   const rows = [[]];
   let cell = '', quoted = false;
   text = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
@@ -121,7 +150,7 @@ function parseCSV(text) {
       else if (text[i + 1] === '"') { cell += '"'; i++; }
       else quoted = false;
     } else if (c === '"') quoted = true;
-    else if (c === ',') { rows.at(-1).push(cell); cell = ''; }
+    else if (c === delimiter) { rows.at(-1).push(cell); cell = ''; }
     else if (c === '\n') { rows.at(-1).push(cell); cell = ''; rows.push([]); }
     else cell += c;
   }
@@ -173,6 +202,102 @@ $('newer').onclick = () => exportForms(records.filter(r => !r.downloaded));
 $('all').onclick = () => exportForms(records);
 $('blank').onclick = () => download('template.csv', toCSV([], KEYS.filter(k => k !== 'ref')));
 $('clear').onclick = () => { if (confirm('Delete every saved form from this browser?')) { records = []; persist(); } };
+// Paste, interpret, edit, then save.
+const loose = v => v.toLowerCase().replace(/[^a-z0-9+]/g, '');
+let pending = [];
+
+// Tidies capitals, spacing and date separators only. Anything else is left for the user to decide.
+function interpret(row) {
+  const values = {}, unknown = {};
+  for (const f of FIELDS) {
+    let v = String(row[f.key] || '').trim();
+    if (v && f.type === 'radio') {
+      const match = f.options.find(o => loose(o) === loose(v));
+      if (match) v = match; else { unknown[f.key] = v; v = ''; }
+    }
+    const d = f.key === 'date' && v.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+    if (d) v = d[1].padStart(2, '0') + '/' + d[2].padStart(2, '0') + '/' + d[3];
+    values[f.key] = v;
+  }
+  return {values, unknown};
+}
+
+function check() {
+  let bad = 0;
+  pending.forEach((p, i) => {
+    const errors = validate(p.values);
+    // An unreadable answer must be chosen or explicitly left blank, never silently dropped.
+    for (const [k, v] of Object.entries(p.unknown)) errors.push(FIELDS.find(f => f.key === k).label + ": choose an answer for '" + v + "'");
+    const ref = p.values.ref;
+    if (ref && (records.some(r => r.ref === ref) || pending.findIndex(x => x.values.ref === ref) !== i)) errors.push('Form number ' + ref + ' is already used');
+    p.errorBox.textContent = errors.join('\n');
+    p.summary.textContent = 'Form ' + (i + 1) + (p.values.date ? ', ' + p.values.date : '') + (errors.length ? ' (needs fixing)' : ' (ready)');
+    p.summary.className = errors.length ? 'bad' : '';
+    if (errors.length) bad++;
+  });
+  $('confirmRows').textContent = 'Save ' + pending.length + ' form(s)';
+  $('confirmRows').disabled = bad > 0 || !pending.length;
+  $('reviewNote').textContent = bad ? bad + ' of ' + pending.length + ' need fixing before you can save.' : 'Edit anything that does not match the paper, then save.';
+}
+
+function renderReview() {
+  $('review').replaceChildren(...pending.map(p => {
+    p.summary = el('summary');
+    p.errorBox = el('p', {className:'errors'});
+    const box = el('details', {open: validate(p.values).length > 0 || Object.keys(p.unknown).length > 0 || pending.length === 1}, p.summary, p.errorBox);
+    for (const f of FIELDS) {
+      let input;
+      if (f.type === 'radio') {
+        input = el('select');
+        if (f.key in p.unknown) input.append(el('option', {value:'?', textContent:"Not recognised: '" + p.unknown[f.key] + "'", disabled:true}));
+        input.append(el('option', {value:'', textContent:'(left blank)'}), ...f.options.map(o => el('option', {value:o, textContent:o})));
+        input.value = f.key in p.unknown ? '?' : p.values[f.key];
+      } else {
+        input = el(f.type === 'textarea' ? 'textarea' : 'input', f.type === 'textarea' ? {rows:2} : {type:'text'});
+        input.value = p.values[f.key];
+      }
+      input.oninput = input.onchange = () => { p.values[f.key] = input.value.trim(); delete p.unknown[f.key]; check(); };
+      const label = f.key === 'ref' ? 'Form number (leave blank to assign automatically)' : f.label;
+      box.append(el('label', {className:'field'}, label, input));
+    }
+    box.append(el('button', {textContent:'Remove this form', onclick:() => { pending = pending.filter(x => x !== p); renderReview(); }}));
+    return box;
+  }));
+  check();
+}
+
+const showStep = n => { $('step1').hidden = n !== 1; $('step2').hidden = n !== 2; };
+
+$('openPaste').onclick = () => {
+  $('pasteText').value = '';
+  $('pasteText').placeholder = KEYS.filter(k => k !== 'ref').join(',');
+  $('pasteError').textContent = '';
+  showStep(1);
+  $('paste').showModal();
+};
+$('interpret').onclick = () => {
+  const {head, rows} = parseCSV($('pasteText').value);
+  const names = head.map(h => loose(h));
+  const missing = ['date', 'confidence', 'change'].filter(k => !names.includes(k));
+  if (missing.length) return $('pasteError').textContent = 'The first line is missing these column names: ' + missing.join(', ');
+  if (!rows.length) return $('pasteError').textContent = 'Add at least one line under the column names.';
+  $('pasteError').textContent = '';
+  pending = rows.map(r => {
+    const byName = Object.fromEntries(Object.entries(r).map(([k, v]) => [loose(k), v]));
+    return interpret(Object.fromEntries(KEYS.map(k => [k, byName[loose(k)]])));
+  });
+  showStep(2);
+  renderReview();
+};
+$('back').onclick = () => showStep(1);
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => $('paste').close());
+$('confirmRows').onclick = () => {
+  const res = add(pending.map(p => p.values));
+  if (!res.added.length) return $('reviewNote').textContent = res.problems.join('\n');
+  $('paste').close();
+  $('msg').textContent = 'Saved ' + res.added.length + ' form(s), numbered ' + res.added.map(r => r.ref).join(', ') + '. Write these on the sheets.';
+  $('msg').scrollIntoView({block:'center'});
+};
 draw();
 </script>
 </body>
