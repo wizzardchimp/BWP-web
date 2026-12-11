@@ -31,6 +31,19 @@
   .field { display:block; margin:8px 0; }
   select { display:block; width:100%; padding:6px; font:inherit; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:6px; }
   .bad, .errors { color:#c2410c; white-space:pre-line; }
+  #manual { border:0; padding:0; margin:0; }
+  #manual > summary { font-size:17px; font-weight:600; cursor:pointer; }
+  #paste { width:96vw; max-width:96vw; }
+  #review { overflow:auto; max-height:60vh; border:1px solid var(--line); border-radius:6px; }
+  #review table { width:max-content; font-size:13px; }
+  #review th, #review td { padding:4px; vertical-align:middle; }
+  #review th { position:sticky; top:0; background:var(--card); z-index:1; white-space:nowrap; }
+  #review td:first-child, #review th:first-child { position:sticky; left:0; background:var(--card); }
+  #review th:first-child { z-index:2; }
+  #review select, #review input { width:135px; padding:4px; font:inherit; }
+  #review input.short { width:90px; }
+  #review textarea.wide { width:240px; padding:4px; }
+  #review .invalid { outline:2px solid #c2410c; }
 </style>
 </head>
 <body>
@@ -38,10 +51,12 @@
   <h1>Paper form to CSV</h1>
   <p class="hint">Type in or check paper feedback forms, then download a CSV. Everything stays in this browser: nothing is uploaded or submitted from this page.</p>
   <section>
-    <h2>Type in a paper form</h2>
+    <details id="manual">
+    <summary>Type in a paper form</summary>
     <p class="hint">Enter only what is on the sheet. Leave unanswered questions blank.</p>
     <form id="entry" autocomplete="off"></form>
     <div class="row"><button class="primary" form="entry">Save form</button></div>
+    </details>
     <p id="msg" role="status"></p>
   </section>
   <section>
@@ -76,6 +91,7 @@
     <h2>Check each form against the paper</h2>
     <p class="hint" id="reviewNote"></p>
     <div id="review"></div>
+    <p class="errors" id="reviewErrors"></p>
     <div class="row"><button class="primary" id="confirmRows">Save</button><button id="back">Back to text (discards edits)</button><button data-close>Cancel</button></div>
   </div>
 </dialog>
@@ -222,47 +238,62 @@ function interpret(row) {
   return {values, unknown};
 }
 
+const SHORT = {ref:'Form no.', date:'Date', age:'Age', satisfied:'Satisfaction', confidence:'Confidence', change:'Will change',
+  b1:'Email password', b2:'3 random words', b3:'Password manager', b4:'2SV', b5:'Back up', b6:'Updates',
+  learnt:'Learnt?', learnt_comment:'What they learnt', report_fraud:'Report Fraud', comments:'Comments'};
+
 function check() {
   let bad = 0;
+  const messages = [];
   pending.forEach((p, i) => {
     const errors = validate(p.values);
     // An unreadable answer must be chosen or explicitly left blank, never silently dropped.
     for (const [k, v] of Object.entries(p.unknown)) errors.push(FIELDS.find(f => f.key === k).label + ": choose an answer for '" + v + "'");
     const ref = p.values.ref;
-    if (ref && (records.some(r => r.ref === ref) || pending.findIndex(x => x.values.ref === ref) !== i)) errors.push('Form number ' + ref + ' is already used');
-    p.errorBox.textContent = errors.join('\n');
-    p.summary.textContent = 'Form ' + (i + 1) + (p.values.date ? ', ' + p.values.date : '') + (errors.length ? ' (needs fixing)' : ' (ready)');
-    p.summary.className = errors.length ? 'bad' : '';
-    if (errors.length) bad++;
+    const refClash = ref && (records.some(r => r.ref === ref) || pending.findIndex(x => x.values.ref === ref) !== i);
+    if (refClash) errors.push('Form number ' + ref + ' is already used');
+    for (const f of FIELDS) {
+      const wrong = f.key in p.unknown || (f.key === 'ref' && refClash) ||
+        errors.some(e => e.startsWith(f.label) || (f.key === 'date' && e.startsWith('Date')));
+      p.inputs[f.key].classList.toggle('invalid', wrong);
+    }
+    p.number.textContent = (errors.length ? '\u26a0 ' : '\u2713 ') + (i + 1);
+    if (errors.length) { bad++; messages.push('Row ' + (i + 1) + ': ' + errors.join('; ')); }
   });
+  $('reviewErrors').textContent = messages.join('\n');
   $('confirmRows').textContent = 'Save ' + pending.length + ' form(s)';
   $('confirmRows').disabled = bad > 0 || !pending.length;
   $('reviewNote').textContent = bad ? bad + ' of ' + pending.length + ' need fixing before you can save.' : 'Edit anything that does not match the paper, then save.';
 }
 
 function renderReview() {
-  $('review').replaceChildren(...pending.map(p => {
-    p.summary = el('summary');
-    p.errorBox = el('p', {className:'errors'});
-    const box = el('details', {open: validate(p.values).length > 0 || Object.keys(p.unknown).length > 0 || pending.length === 1}, p.summary, p.errorBox);
+  const head = el('tr', {}, el('th', {textContent:'Row'}),
+    ...FIELDS.map(f => el('th', {textContent:SHORT[f.key] || f.label, title:f.label})), el('th'));
+  const body = el('tbody', {}, ...pending.map((p, i) => {
+    p.inputs = {};
+    p.number = el('td');
+    const row = el('tr', {}, p.number);
     for (const f of FIELDS) {
       let input;
       if (f.type === 'radio') {
         input = el('select');
-        if (f.key in p.unknown) input.append(el('option', {value:'?', textContent:"Not recognised: '" + p.unknown[f.key] + "'", disabled:true}));
-        input.append(el('option', {value:'', textContent:'(left blank)'}), ...f.options.map(o => el('option', {value:o, textContent:o})));
+        if (f.key in p.unknown) input.append(el('option', {value:'?', textContent:"? '" + p.unknown[f.key] + "'", disabled:true}));
+        input.append(el('option', {value:'', textContent:'(blank)'}), ...f.options.map(o => el('option', {value:o, textContent:o})));
         input.value = f.key in p.unknown ? '?' : p.values[f.key];
       } else {
-        input = el(f.type === 'textarea' ? 'textarea' : 'input', f.type === 'textarea' ? {rows:2} : {type:'text'});
-        input.value = p.values[f.key];
+        input = f.type === 'textarea' ? el('textarea', {rows:1, className:'wide', value:p.values[f.key]}) : el('input', {type:'text', className:'short', value:p.values[f.key]});
+        if (f.key === 'ref') input.placeholder = 'auto';
       }
-      input.oninput = input.onchange = () => { p.values[f.key] = input.value.trim(); delete p.unknown[f.key]; check(); };
-      const label = f.key === 'ref' ? 'Form number (leave blank to assign automatically)' : f.label;
-      box.append(el('label', {className:'field'}, label, input));
+      input.setAttribute('aria-label', 'Row ' + (i + 1) + ' ' + f.label);
+      input.title = input.value;
+      input.oninput = input.onchange = () => { p.values[f.key] = input.value.trim(); input.title = input.value; delete p.unknown[f.key]; check(); };
+      p.inputs[f.key] = input;
+      row.append(el('td', {}, input));
     }
-    box.append(el('button', {textContent:'Remove this form', onclick:() => { pending = pending.filter(x => x !== p); renderReview(); }}));
-    return box;
+    row.append(el('td', {}, el('button', {textContent:'Remove', onclick:() => { pending = pending.filter(x => x !== p); renderReview(); }})));
+    return row;
   }));
+  $('review').replaceChildren(el('table', {}, el('thead', {}, head), body));
   check();
 }
 
